@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>МТЗ-82 — Жизнь в деревне</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#9fc6dc;font-family:system-ui,Arial;color:#fff;touch-action:none}
+#game{position:fixed;inset:0}canvas{display:block}
+#top{position:fixed;top:10px;left:10px;right:10px;display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;gap:8px}
+.panel{background:#101820c9;border:1px solid #ffffff30;border-radius:13px;padding:8px 11px;backdrop-filter:blur(5px);font-size:12px;box-shadow:0 3px 14px #0003}
+#brand{font-weight:900;font-size:14px;letter-spacing:.5px}#speed{font-size:22px;font-weight:900;font-variant-numeric:tabular-nums}
+#hint{position:fixed;top:70px;left:50%;transform:translateX(-50%);background:#101820b8;padding:7px 12px;border-radius:12px;font-size:12px;white-space:nowrap;pointer-events:none}
+#controls{position:fixed;inset:auto 0 12px 0;display:flex;justify-content:space-between;align-items:flex-end;padding:0 12px;gap:10px}
+.cluster{display:flex;gap:8px;align-items:flex-end}.btn{border:1px solid #ffffff55;background:#17252dcc;color:white;border-radius:16px;min-width:60px;height:58px;font-size:13px;font-weight:800;box-shadow:0 4px 0 #0005;touch-action:none;user-select:none;-webkit-user-select:none}
+.btn:active,.btn.active{background:#47734b;transform:translateY(2px);box-shadow:0 2px 0 #0005}
+.steer{width:66px;height:66px;border-radius:50%;font-size:25px}.pedal{width:70px;height:76px}.tool{min-width:62px;height:50px;font-size:11px}
+#tools{position:fixed;right:12px;bottom:104px;display:flex;flex-direction:column;gap:7px}
+#camera{position:fixed;right:12px;top:72px;width:44px;height:44px;border-radius:50%;background:#17252dcc;color:white;border:1px solid #ffffff55;font-size:18px}
+#message{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:#111c;padding:14px 18px;border-radius:12px;display:none;text-align:center}
+@media(min-width:800px){#controls{max-width:900px;left:50%;transform:translateX(-50%)}}
+</style>
+</head>
+<body>
+<div id="game"></div>
+<div id="top">
+ <div class="panel"><div id="brand">🚜 МТЗ-82 · ЖИЗНЬ В ДЕРЕВНЕ v0.2</div><div>Свободная езда</div></div>
+ <div class="panel" style="text-align:right"><div id="speed">0 км/ч</div><div id="gear">Нейтраль</div></div>
+</div>
+<div id="hint">Проводи пальцем по экрану, чтобы вращать камеру · ◉ сброс камеры</div>
+<button id="camera" aria-label="Камера">◉</button>
+<div id="tools">
+ <button class="btn tool" id="bucket">КОВШ: ПОДНЯТЬ</button>
+ <button class="btn tool" id="blade">ОТВАЛ: ПОДНЯТЬ</button>
+ <button class="btn tool" id="lights">ФАРЫ ✦</button>
+</div>
+<div id="controls">
+ <div class="cluster">
+  <button class="btn steer" data-drive="left">◀</button>
+  <button class="btn steer" data-drive="right">▶</button>
+ </div>
+ <div class="cluster">
+  <button class="btn pedal" data-drive="reverse">◀◀<br>НАЗАД</button>
+  <button class="btn pedal" data-drive="forward">▲<br>ГАЗ</button>
+ </div>
+</div>
+<div id="message"></div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const mount=document.querySelector('#game');
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x9fc6dc);
+scene.fog=new THREE.Fog(0x9fc6dc,85,250);
+const camera=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,.1,500);
+camera.position.set(0,7,13);
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));
+renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.outputColorSpace=THREE.SRGBColorSpace;
+mount.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xe4f4ff,0x59613e,2.0));
+const sun=new THREE.DirectionalLight(0xfff0d3,2.0);sun.position.set(-45,70,30);sun.castShadow=true;
+sun.shadow.mapSize.set(1024,1024);sun.shadow.camera.left=-90;sun.shadow.camera.right=90;sun.shadow.camera.top=90;sun.shadow.camera.bottom=-90;scene.add(sun);
+
+const mat=(color,rough=.85)=>new THREE.MeshStandardMaterial({color,roughness:rough});
+const grass=mat(0x638d48),road=mat(0x77766d),dirt=mat(0x8c704e),white=mat(0xe8e5d7),dark=mat(0x101419),rubber=mat(0x17191b),glass=new THREE.MeshStandardMaterial({color:0x07121a,metalness:.25,roughness:.16}),red=mat(0x9f1515),metal=mat(0x6d7478,.55),yellow=mat(0xf0c72c);
+function box(parent,w,h,d,material,x,y,z){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m}
+function cylinder(parent,r1,r2,h,material,x,y,z,segments=16){const m=new THREE.Mesh(new THREE.CylinderGeometry(r1,r2,h,segments),material);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m}
+
+// Ground and rolling fields
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(420,420),grass);ground.rotation.x=-Math.PI/2;ground.position.y=-.12;ground.receiveShadow=true;scene.add(ground);
+function roadStrip(x,z,w,d,rotation=0,material=road){const m=new THREE.Mesh(new THREE.PlaneGeometry(w,d),material);m.rotation.x=-Math.PI/2;m.rotation.z=rotation;m.position.set(x,.005,z);m.receiveShadow=true;scene.add(m);return m}
+roadStrip(0,0,13,300);roadStrip(0,0,300,11);
+roadStrip(-55,-35,9,90,.32,dirt);roadStrip(54,48,8,90,-.35,dirt);
+roadStrip(0,-95,8,70,0,dirt);
+for(let i=-5;i<=5;i++){if(i===0)continue;roadStrip(i*28,-130,1.2,45,0,mat(0x78914e));}
+
+// Road markings
+const lineMat=mat(0xe7dcb6);
+for(let z=-140;z<145;z+=12)box(scene,.18,.025,5,lineMat,0,.03,z);
+
+// Houses
+function house(x,z,rot=0){
+ const g=new THREE.Group();g.position.set(x,0,z);g.rotation.y=rot;scene.add(g);
+ box(g,9,5.4,8,mat(0xd0b38b),0,2.7,0);
+ const roof=new THREE.Mesh(new THREE.ConeGeometry(7.2,3.8,4),mat(0x713b2d));roof.position.set(0,7.2,0);roof.rotation.y=Math.PI/4;roof.scale.set(1,1,.85);roof.castShadow=true;g.add(roof);
+ for(const xx of [-2.7,2.7]){box(g,1.5,1.5,.12,glass,xx,3.4,4.07);box(g,1.5,1.5,.12,glass,xx,3.4,-4.07)}
+ box(g,1.5,2.8,.15,mat(0x513a2b),0,1.4,4.08);
+}
+house(-26,-32,.1);house(27,-48,-.3);house(-34,28,.2);house(32,38,.4);house(-62,4,.5);house(66,-12,-.2);house(20,93,.2);house(-24,105,-.2);
+
+// Trees
+function tree(x,z,s=1){
+ const g=new THREE.Group();g.position.set(x,0,z);g.scale.setScalar(s);scene.add(g);
+ cylinder(g,.22,.35,3.5,mat(0x65452b),0,1.7,0,9);
+ const crown=new THREE.Mesh(new THREE.ConeGeometry(2.1,5,8),mat(0x285c32));crown.position.y=4.8;crown.castShadow=true;g.add(crown);
+ const crown2=new THREE.Mesh(new THREE.ConeGeometry(1.6,4,8),mat(0x39733b));crown2.position.y=6.2;crown2.castShadow=true;g.add(crown2);
+}
+for(let i=0;i<75;i++){let a=i*2.399,r=65+(i%7)*7;tree(Math.cos(a)*r,Math.sin(a)*r,.7+(i%4)*.13)}
+// fence sections
+for(let z=-55;z<65;z+=4){box(scene,.12,.9,.12,mat(0x80613d),-43,.45,z);box(scene,.12,.9,.12,mat(0x80613d),-38,.45,z);}
+
+// Tractor group: local forward is -Z
+const tractor=new THREE.Group();scene.add(tractor);
+const chassis=new THREE.Group();tractor.add(chassis);
+box(chassis,2.35,.72,3.8,red,0,1.25,0);
+box(chassis,2.05,.48,1.65,mat(0x15191c),0,1.83,-.55);
+box(chassis,2.15,1.85,1.9,red,0,2.75,-.55);
+box(chassis,2.22,.13,1.95,metal,0,3.72,-.55);
+box(chassis,2.05,.12,1.7,dark,0,1.87,-.55);
+// cab tinted windows
+box(chassis,1.86,1.42,1.55,glass,0,2.78,-.55);
+for(const x of [-.98,.98])box(chassis,.12,1.75,.14,dark,x,2.75,-.55);
+box(chassis,2.15,.14,1.85,dark,0,3.66,-.55);
+box(chassis,2.0,.13,1.75,red,0,1.92,-.55);
+// hood details
+box(chassis,1.75,.35,1.6,red,0,2.05,-2.05);
+box(chassis,.22,.85,.22,dark,0,2.55,-2.35);
+box(chassis,.24,.14,.24,metal,0,3.0,-2.35);
+for(const x of [-.78,.78]){box(chassis,.38,.28,.12,yellow,x,2.05,-2.88);box(chassis,.28,.12,.08,white,x,2.25,-2.88)}
+// exhaust, mirrors, steps
+cylinder(chassis,.09,.09,1.05,dark,-.72,2.75,-2.05,10);
+for(const x of [-1.25,1.25]){box(chassis,.12,.12,.55,metal,x,3.15,-.25);box(chassis,.28,.18,.18,glass,x*1.12,3.2,-.55)}
+box(chassis,.55,.13,.8,metal,1.22,.85,-.45);
+// Wheels with axles and tread
+const wheels=[];
+function makeWheel(x,z,r,width){
+ const pivot=new THREE.Group();pivot.position.set(x,r*.78,z);tractor.add(pivot);
+ const tire=new THREE.Mesh(new THREE.CylinderGeometry(r,r,width,24),rubber);tire.rotation.z=Math.PI/2;tire.castShadow=true;tire.receiveShadow=true;pivot.add(tire);
+ const hub=new THREE.Mesh(new THREE.CylinderGeometry(r*.48,r*.48,width+.035,16),metal);hub.rotation.z=Math.PI/2;hub.castShadow=true;pivot.add(hub);
+ const cap=new THREE.Mesh(new THREE.CylinderGeometry(r*.18,r*.18,width+.05,12),dark);cap.rotation.z=Math.PI/2;pivot.add(cap);
+ for(let k=0;k<12;k++){let a=k*Math.PI/6;let lug=box(pivot,width*1.08,.12,.23,mat(0x25282a),Math.cos(a)*r*.83,Math.sin(a)*r*.83,0);lug.rotation.z=a;}
+ wheels.push({pivot,r,z});
+}
+makeWheel(-1.28,1.15,.93,.55);makeWheel(1.28,1.15,.93,.55);
+makeWheel(-1.2,-1.45,.57,.42);makeWheel(1.2,-1.45,.57,.42);
+// front loader frame, arms and bucket
+const loader=new THREE.Group();tractor.add(loader);
+for(const side of [-1,1]){
+ const arm=box(loader,.18,.2,2.6,metal,side*1.08,1.85,-2.15);arm.rotation.x=-.24;
+ const brace=box(loader,.13,.13,1.65,red,side*.95,1.65,-1.75);brace.rotation.x=.45;
+}
+const bucketPivot=new THREE.Group();bucketPivot.position.set(0,1.18,-3.95);loader.add(bucketPivot);
+box(bucketPivot,2.35,.35,.85,metal,0,0,-.25);
+box(bucketPivot,2.35,.85,.18,metal,0,-.45,-.58);
+for(const x of [-1.08,1.08]){const side=box(bucketPivot,.18,.78,.85,metal,x,-.32,-.23);side.rotation.x=-.08}
+const teeth=box(bucketPivot,2.2,.12,.22,dark,0,-.86,-.55);
+// Front blade, separate lift
+const bladePivot=new THREE.Group();bladePivot.position.set(0,.78,-3.55);tractor.add(bladePivot);
+const blade=box(bladePivot,2.85,.78,.18,metal,0,0,-.25);blade.rotation.y=0;
+for(let x=-1.25;x<=1.26;x+=.5)box(bladePivot,.035,.9,.22,dark,x,0,-.25);
+
+let bucketUp=false,bladeUp=false,lightsOn=false,cameraMode=0;
+const headLights=[];
+for(const x of [-.78,.78]){const l=new THREE.SpotLight(0xffe6a3,0,24,Math.PI/5,.5,1);l.position.set(x,2.2,-3.0);l.target.position.set(x,1,-12);tractor.add(l);tractor.add(l.target);headLights.push(l)}
+const drive={forward:false,reverse:false,left:false,right:false};
+let orbitYaw=0, orbitPitch=0.28, draggingCamera=false, lastPointerX=0, lastPointerY=0;
+renderer.domElement.addEventListener('pointerdown',e=>{
+ draggingCamera=true;lastPointerX=e.clientX;lastPointerY=e.clientY;
+ renderer.domElement.setPointerCapture(e.pointerId);
+});
+renderer.domElement.addEventListener('pointermove',e=>{
+ if(!draggingCamera)return;
+ const dx=e.clientX-lastPointerX,dy=e.clientY-lastPointerY;
+ lastPointerX=e.clientX;lastPointerY=e.clientY;
+ orbitYaw-=dx*.008;
+ orbitPitch=THREE.MathUtils.clamp(orbitPitch+dy*.004,-.05,1.05);
+});
+['pointerup','pointercancel','lostpointercapture'].forEach(ev=>renderer.domElement.addEventListener(ev,()=>draggingCamera=false));
+document.querySelectorAll('[data-drive]').forEach(b=>{
+ const k=b.dataset.drive;
+ const on=e=>{e.preventDefault();drive[k]=true;b.classList.add('active')};
+ const off=e=>{e.preventDefault();drive[k]=false;b.classList.remove('active')};
+ b.addEventListener('pointerdown',on);['pointerup','pointercancel','pointerleave'].forEach(ev=>b.addEventListener(ev,off));
+});
+function toggleButton(id,fn){document.getElementById(id).addEventListener('click',fn)}
+toggleButton('bucket',()=>{bucketUp=!bucketUp;document.getElementById('bucket').textContent=bucketUp?'КОВШ ↓':'КОВШ: ПОДНЯТЬ'});
+toggleButton('blade',()=>{bladeUp=!bladeUp;document.getElementById('blade').textContent=bladeUp?'ОТВАЛ ↓':'ОТВАЛ: ПОДНЯТЬ'});
+toggleButton('lights',()=>{lightsOn=!lightsOn;headLights.forEach(l=>l.intensity=lightsOn?3.5:0);document.getElementById('lights').textContent=lightsOn?'ФАРЫ ВКЛ':'ФАРЫ ✦'});
+toggleButton('camera',()=>{cameraMode=(cameraMode+1)%3;orbitYaw=0;orbitPitch=cameraMode===1?.12:.28;});
+
+let speed=0,steer=0;
+const clock=new THREE.Clock();
+function animate(){
+ requestAnimationFrame(animate);
+ const dt=Math.min(clock.getDelta(),.04);
+ const throttle=(drive.forward?1:0)-(drive.reverse?1:0);
+ const turn=(drive.left?1:0)-(drive.right?1:0);
+ const maxSpeed=12;
+ speed+=throttle*8*dt;
+ if(!throttle)speed*=Math.pow(.965,dt*60);
+ speed=THREE.MathUtils.clamp(speed,-7,maxSpeed);
+ steer=THREE.MathUtils.damp(steer,turn,.12,dt*60);
+ tractor.rotation.y+=steer*speed*.012*dt;
+ const forward=new THREE.Vector3(0,0,-1).applyQuaternion(tractor.quaternion);
+ tractor.position.addScaledVector(forward,speed*dt);
+ tractor.position.x=THREE.MathUtils.clamp(tractor.position.x,-185,185);
+ tractor.position.z=THREE.MathUtils.clamp(tractor.position.z,-185,185);
+ wheels.forEach(w=>{w.pivot.rotation.x-=speed*dt/w.r;});
+ bucketPivot.rotation.x=THREE.MathUtils.damp(bucketPivot.rotation.x,bucketUp?-.62:.05,.1,dt*60);
+ bladePivot.position.y=THREE.MathUtils.damp(bladePivot.position.y,bladeUp?1.35:.72,.1,dt*60);
+ document.querySelector('#speed').textContent=Math.round(Math.abs(speed)*3.6)+' км/ч';
+ document.querySelector('#gear').textContent=speed>.3?'Вперёд':speed<-.3?'Задний ход':'Нейтраль';
+ let target=new THREE.Vector3(tractor.position.x,2.0,tractor.position.z);
+ const distance=cameraMode===1?7:cameraMode===2?20:13;
+ const yaw=tractor.rotation.y+orbitYaw;
+ const horizontal=Math.cos(orbitPitch)*distance;
+ const offset=new THREE.Vector3(Math.sin(yaw)*horizontal,
+   Math.sin(orbitPitch)*distance+1.5,
+   Math.cos(yaw)*horizontal);
+ const desired=target.clone().add(offset);
+ camera.position.lerp(desired,1-Math.pow(.0005,dt));
+ camera.lookAt(target.x,target.y+.25,target.z);
+ renderer.render(scene,camera);
+}
+animate();
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.6))});
+</script>
+</body>
+</html>
